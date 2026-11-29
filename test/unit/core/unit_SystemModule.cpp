@@ -2,6 +2,7 @@
 
 #include "doctest.h"
 #include "core/system/SystemModule.h"
+#include "platform/BootCount.h"
 #include "core/util/JsonSink.h"
 #include "core/module/StateDocument.h"
 
@@ -239,20 +240,37 @@ TEST_CASE("the factory reset button asks for a second press, and safe mode says 
 }
 
 // A supply that gives out reads as a brownout, or as a power-on when it cuts the chip off entirely, and the draw the failed boot reached places the limit.
-TEST_CASE("safe mode after a power loss suggests 80 % of the draw the supply gave out at, and none when the LEDs drew little or the firmware crashed") {
+TEST_CASE("a supply that gave out limits the current to 80 % of its draw, and none when the LEDs drew little") {
     const auto power = mm::diagnoseSafeMode("POWERON", 1450);
     CHECK(power.power);
     CHECK(power.drawMa == 1450);
-    CHECK(power.suggestedMaxCurrent == 1150);   // 1160 down to a 50 mA step
-    CHECK(mm::diagnoseSafeMode("BROWNOUT", 3000).suggestedMaxCurrent == 2400);
-    const auto dim = mm::diagnoseSafeMode("POWERON", 120);
-    CHECK(dim.power);
-    CHECK(dim.suggestedMaxCurrent == 0);   // the LEDs are not what overloads the supply
-    CHECK(mm::diagnoseSafeMode("POWERON", 0).suggestedMaxCurrent == 0);
-    const auto crash = mm::diagnoseSafeMode("PANIC", 1450);
-    CHECK_FALSE(crash.power);
-    CHECK(crash.suggestedMaxCurrent == 0);
+    CHECK(mm::diagnoseSafeMode("BROWNOUT", 3000).power);
+    CHECK_FALSE(mm::diagnoseSafeMode("PANIC", 1450).power);
     CHECK_FALSE(mm::diagnoseSafeMode(nullptr, 1450).power);
+    CHECK(mm::supplyLimit(1450) == 1150);   // 1160 down to a 50 mA step
+    CHECK(mm::supplyLimit(3000) == 2400);
+    CHECK(mm::supplyLimit(120) == 0);       // the LEDs are not what overloads the supply
+    CHECK(mm::supplyLimit(0) == 0);
+}
+
+// Nobody has to act: a weak supply means dimmer lights, never dark ones.
+TEST_CASE("two supply failures in a row keep the LEDs on under a saved current limit instead of safe mode") {
+    struct Record { ~Record() { mm::platform::setTestBootRecord({}); } } guard;
+    mm::platform::setTestBootRecord({0, 2, false, 1450});
+    CHECK(mm::MoonModule::powerLimit() == 1150);
+    CHECK_FALSE(mm::MoonModule::safeMode());
+    mm::SystemModule sys;
+    sys.defineControls();
+    sys.setup();
+    REQUIRE(sys.status() != nullptr);
+    CHECK(std::string(sys.status()).find("maxCurrent is now 1150 mA") != std::string::npos);
+    CHECK(std::string(sys.readText("safeModeCause", "")).empty());
+
+    mm::platform::setTestBootRecord({0, 2, false, 150});   // too little draw for a limit to help
+    CHECK(mm::MoonModule::powerLimit() == 0);
+    CHECK(mm::MoonModule::safeMode());
+    mm::platform::setTestBootRecord({0, 1, false, 1450});  // one failure may be someone unplugging
+    CHECK(mm::MoonModule::powerLimit() == 0);
 }
 
 // A board tooling never named reports an empty deviceModel, and a state document read from it must apply back.
@@ -292,4 +310,63 @@ TEST_CASE("SystemModule physical diameter is explicit persisted metadata with no
     REQUIRE(mm::applyStateDocument(scheduler, R"({"System":{"physicalDiameterCm":0}})").ok);
     REQUIRE(scheduler.getControlWide("System", "physicalDiameterCm", value)); CHECK(value == 0);
     scheduler.release();
+}
+
+// Each boot feeds the next one what it left, as the ESP32 NVS does, so a sequence of power losses reads as the user sees it.
+TEST_CASE("failed boots count crashes and supplies that gave out, and one replug ends a safe mode") {
+    using mm::platform::BootEnd;
+    struct Device {
+        mm::platform::BootCount count;
+        uint8_t boot(BootEnd end, bool young, uint16_t drawMa, bool gesture = false) {
+            count = mm::platform::countBoot(end, {gesture ? count.quickPowerOns : uint8_t(0), count.abnormalRestarts, young, drawMa});
+            return count.abnormalRestarts;
+        }
+        bool safe() const { return count.abnormalRestarts >= mm::MoonModule::kSafeModeRestarts; }
+    };
+    SUBCASE("replugging a working device never starts safe mode") {
+        Device d;
+        for (int i = 0; i < 5; ++i) CHECK(d.boot(BootEnd::PowerOn, false, 900) == 0);   // lit past the supply window
+        for (int i = 0; i < 5; ++i) CHECK(d.boot(BootEnd::PowerOn, true, 0) == 0);      // dark
+    }
+    SUBCASE("unplugging a lit device early counts, a dark or settled one does not") {
+        Device d;
+        CHECK(d.boot(BootEnd::PowerOn, true, 900) == 1);    // lit and young: the supply may have given out
+        CHECK(d.boot(BootEnd::PowerOn, true, 0) == 0);      // dark: someone unplugged it
+        CHECK(d.boot(BootEnd::PowerOn, true, 900) == 1);
+        CHECK(d.boot(BootEnd::PowerOn, false, 900) == 0);   // it had counted as good
+    }
+    SUBCASE("a supply that gives out twice starts safe mode, and one replug of the dark device ends it") {
+        Device d;
+        d.boot(BootEnd::PowerOn, true, 1200);
+        d.boot(BootEnd::PowerOn, true, 1200);
+        CHECK(d.safe());
+        CHECK(d.count.failedDrawMa == 1200);   // a boot that follows runs under a limit below it, not dark
+        d.boot(BootEnd::PowerOn, true, 0);   // safe mode keeps the LEDs dark, so its power loss is a replug
+        CHECK_FALSE(d.safe());
+        CHECK(d.count.failedDrawMa == 0);
+    }
+    SUBCASE("the switch-on gesture never counts as failed boots") {
+        Device d;
+        for (int i = 0; i < 4; ++i) d.boot(BootEnd::PowerOn, true, 900, i > 0);
+        CHECK(d.count.abnormalRestarts == 0);
+        CHECK_FALSE(d.safe());
+        CHECK(d.count.quickPowerOns == 4);
+    }
+    SUBCASE("a brownout counts as a supply that gave out only under the lit LEDs, so a PD renegotiation does not") {
+        Device d;
+        CHECK(d.boot(BootEnd::Brownout, true, 0) == 0);
+        CHECK(d.boot(BootEnd::Brownout, false, 900) == 0);
+        CHECK(d.boot(BootEnd::Brownout, true, 900) == 1);
+        CHECK(d.boot(BootEnd::Brownout, true, 900, true) == 2);   // a brownout inside the gesture window is no switch-on
+        CHECK(d.safe());
+    }
+    SUBCASE("crashes count whatever the LEDs drew, and a requested restart clears them") {
+        Device d;
+        d.boot(BootEnd::Abnormal, true, 0);
+        d.boot(BootEnd::Abnormal, false, 0);
+        CHECK(d.safe());
+        d.boot(BootEnd::Requested, true, 0);
+        CHECK(d.count.abnormalRestarts == 0);
+        CHECK(d.count.quickPowerOns == 0);
+    }
 }

@@ -24,9 +24,9 @@ namespace mm {
 ///
 /// ## Safe mode
 ///
-/// Two failed boots in a row start the next boot with the LEDs off, no scripts and at most 1,024 lights. A failed boot is a crash, a brownout, or a power loss within a minute of starting.
+/// Two supply failures under the lit LEDs within 20 seconds of starting set a saved `maxCurrent` below that draw, so the LEDs stay on.
 ///
-/// After a power loss the status suggests a `maxCurrent`. Connect a stronger supply or set that limit, then restart.
+/// Two crashes in a row start the next boot with the LEDs off, no scripts and at most 1,024 lights. A restart or replug ends it.
 ///
 /// @technical
 ///
@@ -81,16 +81,17 @@ public:
         // Now, so a device that booted quiet is quiet from its first tick.
         applyLogLevel();
 
-        if (safeMode()) {
+        if (const uint16_t limit = powerLimit()) {
+            mm::formatTo(statusBuf_, sizeof(statusBuf_), "The power gave out %u times in a row at about %u mA of LEDs, so maxCurrent is now %u mA. With a stronger supply, raise it on the Drivers card",
+                         static_cast<unsigned>(failedBoots()), static_cast<unsigned>(platform::bootRecord().failedDrawMa), static_cast<unsigned>(limit));
+            setStatus(statusBuf_, Severity::Warning);
+        } else if (safeMode()) {
             diagnosis_ = diagnoseSafeMode(platform::resetReason(), platform::bootRecord().failedDrawMa);
             const unsigned boots = failedBoots();
-            if (diagnosis_.suggestedMaxCurrent)
-                mm::formatTo(statusBuf_, sizeof(statusBuf_), "Safe mode: the power gave out %u times in a row at about %u mA of LEDs. Connect a stronger supply, or limit the current to %u mA, then restart",
-                             boots, static_cast<unsigned>(diagnosis_.drawMa), static_cast<unsigned>(diagnosis_.suggestedMaxCurrent));
-            else if (diagnosis_.power)
-                mm::formatTo(statusBuf_, sizeof(statusBuf_), "Safe mode: the power gave out %u times in a row before the LEDs drew much. Connect a stronger supply or check the cable, then restart", boots);
+            if (diagnosis_.power)
+                mm::formatTo(statusBuf_, sizeof(statusBuf_), "Safe mode: the power gave out %u times in a row before the LEDs drew much. Connect a stronger supply or check the cable, then restart or replug", boots);
             else
-                mm::formatTo(statusBuf_, sizeof(statusBuf_), "Safe mode after %u failed boots in a row (%s): lights dark and scripts off; restart to run normally",
+                mm::formatTo(statusBuf_, sizeof(statusBuf_), "Safe mode after %u failed boots in a row (%s): lights dark and scripts off; restart or replug to run normally",
                              boots, platform::resetReason());
             setStatus(statusBuf_, Severity::Warning);
         }
@@ -191,16 +192,12 @@ public:
         /// Retained exception and code addresses, correlated with the image fingerprint.
         controls_.addReadOnly("lastPanic", const_cast<char*>(platform::lastPanicSummary()));
         controls_.setDeveloper(controls_.count() - 1);
-        // Only in safe mode, whose one way out is a restart: what a client needs to explain it and offer the limit.
+        // Only in safe mode, whose one way out is a restart: what a client needs to explain it.
         if (safeMode()) {
             diagnosis_ = diagnoseSafeMode(platform::resetReason(), platform::bootRecord().failedDrawMa);
             /// Why the device is in safe mode: `power` when the supply gave out, `crash` otherwise.
             controls_.addReadOnly("safeModeCause", const_cast<char*>(diagnosis_.power ? "power" : "crash"));
             controls_.setHidden(controls_.count() - 1, true);   // the status says it in words
-            /// A `maxCurrent` under the draw the supply gave out at, or 0 when none helps.
-            controls_.addControl("suggestedMaxCurrent", diagnosis_.suggestedMaxCurrent, 0, 20000);
-            controls_.setReadOnly(controls_.count() - 1, true);
-            controls_.setHidden(controls_.count() - 1, true);
             /// Restart and run normally.
             controls_.addButton("restart");
         }

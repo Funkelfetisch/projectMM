@@ -202,7 +202,7 @@ int safeModeRestarts = 0;
 void countSafeModeRestart() { ++safeModeRestarts; }
 
 // A phone explains safe mode from get, and its restart is the way out without unplugging.
-TEST_CASE("BLE reports safe mode with its cause and suggested limit, and restarts only from it") {
+TEST_CASE("BLE reports safe mode with its cause and the draw, and restarts only from it") {
     struct Record { ~Record() { mm::platform::setTestBootRecord({}); } } guard;
     safeModeRestarts = 0;
     BleTree tree;
@@ -212,9 +212,9 @@ TEST_CASE("BLE reports safe mode with its cause and suggested limit, and restart
     tree.send(R"({"$v":1,"$id":2,"$op":"restart"})", 1000);
     CHECK(tree.reply().find("\"error\":\"not-in-safe-mode\"") != std::string::npos);
 
-    mm::platform::setTestBootRecord({0, 3, false, 1450});
+    mm::platform::setTestBootRecord({0, 3});
     tree.send(R"({"$v":1,"$id":3,"$op":"get"})", 1000);
-    CHECK(tree.reply().find(R"("safeMode":{"cause":"crash","failedBoots":3,"drawMa":1450,"suggestedMaxCurrent":0})") != std::string::npos);
+    CHECK(tree.reply().find(R"("safeMode":{"cause":"crash","failedBoots":3,"drawMa":0})") != std::string::npos);
     tree.send(R"({"$v":1,"$id":4,"$op":"restart"})", 1000);
     CHECK(tree.reply().find("\"rebooting\":true") != std::string::npos);
     tree.service.applyDue(2499);

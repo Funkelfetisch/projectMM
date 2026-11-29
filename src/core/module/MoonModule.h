@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/module/Control.h"
+#include "core/util/SafeModeDiagnosis.h"  // supplyLimit: the limit a boot after supplies that gave out runs at
 #include "core/util/ScratchBuffer.h"
 #include "core/util/fnv.h"
 #include "platform/platform.h"
@@ -236,10 +237,14 @@ public:
 
     /// How many failed boots in a row start safe mode.
     static constexpr uint8_t kSafeModeRestarts = 2;
-    /// The failed boots before this one, in a row: crashes, brownouts, and boots that lost their power within a minute.
+    /// The failed boots before this one, in a row: crashes, and supplies that gave out under the lit LEDs.
     static uint8_t failedBoots() { return platform::bootRecord().abnormalRestarts; }
-    /// Whether this boot runs in safe mode, after failed boots in a row, so a setting or a supply at fault can be fixed from the UI.
-    static bool safeMode() { return failedBoots() >= kSafeModeRestarts; }
+    /// The `maxCurrent` this boot runs at after supplies that gave out under the LEDs in a row, below the draw they gave out at; 0 otherwise.
+    static uint16_t powerLimit() {
+        return failedBoots() >= kSafeModeRestarts ? supplyLimit(platform::bootRecord().failedDrawMa) : 0;
+    }
+    /// Whether this boot runs in safe mode, after failed boots in a row that a current limit does not cure, so a setting at fault can be fixed from the UI.
+    static bool safeMode() { return failedBoots() >= kSafeModeRestarts && !powerLimit(); }
     /// Whether safe mode holds this module, counting it as disabled while its saved flag stays, for one that can crash the device or overload its supply.
     virtual bool heldInSafeMode() const { return false; }
     /// Set the flag, firing the transition hook only on a real change, with the workers parked first, as every structural mutator does.

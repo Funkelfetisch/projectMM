@@ -83,8 +83,11 @@ The device stays in [MoonBase](../moonwalk.md#update-firmware) rather than prete
 
 Check the power first. A board browning out under load looks exactly like a software crash, and a supply that cannot hold current while lights draw is the more common cause.
 
-A failed boot is a crash, a brownout, or a supply that cuts out within a minute of starting. After two in a row the device starts in safe mode: its LEDs stay dark, the preview runs, and the System card says why. When the supply gave out, the System card names the LED draw it gave out at and a `maxCurrent` below it: connect a stronger supply, or set that limit on the Drivers card. Otherwise undo the last setting or script. Then restart the device from the top bar.
-Unplugging a device twice within a minute of starting counts the same way, so leave it on for a minute and restart it.
+A failed boot is a crash, or a supply that browns out or cuts out under the lit LEDs within 20 seconds of starting. A USB PD supply that drops its output while negotiating does not count.
+
+After two supply failures in a row the device sets `maxCurrent` on the Drivers card to 80 % of the draw the supply gave out at, saves it, and keeps the LEDs on, dimmer. The System card says so. With a stronger supply, raise `maxCurrent` again.
+
+After two crashes in a row the device starts in safe mode: its LEDs stay dark, the preview runs, and the System card says why. Undo the last setting or script, then restart the device from the top bar, or unplug it and plug it in again: a replug of the dark device starts the count from zero.
 
 If the power is solid, the crash log is on the device: the System card shows the last reset reason, and [logging an issue](logging-an-issue.md) says what to collect.
 

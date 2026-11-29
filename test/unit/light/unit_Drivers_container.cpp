@@ -1071,8 +1071,30 @@ TEST_CASE("a look that replaces its layer with one of the same size rewires the 
 
 }
 
-// A supply that gives out cuts the chip off before it can log anything, so the boot after a failed one keeps its rising draw, and the next boot reads where the power went.
-TEST_CASE("a boot after a failed one records its LED draw as it rises, and a healthy boot records nothing") {
+// The boot after two supply failures lowers the limit and saves it, so the LEDs stay on and the next boot starts under it too.
+TEST_CASE("after two supply failures the drivers lower maxCurrent below the failed draw and save it, never raising a lower one") {
+    struct Record { ~Record() { mm::platform::setTestBootRecord({}); } } guard;
+    mm::platform::setTestBootRecord({0, 2, false, 1450});
+    mm::Drivers limited;
+    limited.defineControls();
+    limited.setup();
+    CHECK(limited.maxCurrent == 1150);
+    CHECK(limited.dirty());
+    mm::Drivers lower;
+    lower.defineControls();
+    lower.maxCurrent = 900;
+    lower.setup();
+    CHECK(lower.maxCurrent == 900);
+    CHECK_FALSE(lower.dirty());
+    mm::platform::setTestBootRecord({0, 1, false, 1450});
+    mm::Drivers once;
+    once.defineControls();
+    once.setup();
+    CHECK(once.maxCurrent == 0);
+}
+
+// A supply that gives out cuts the chip off before it can log anything, so a young boot keeps its rising draw, and the next boot reads where the power went and whether its LEDs drew at all.
+TEST_CASE("a young boot records its LED draw as it rises, and a near-dark one records nothing") {
     struct Record { ~Record() { mm::platform::setTestBootRecord({}); mm::platform::recordBootDraw(0); mm::platform::setTestNowMs(0); } } guard;
     mm::platform::setTestNowMs(1000);
     mm::Layouts layouts;
@@ -1094,11 +1116,12 @@ TEST_CASE("a boot after a failed one records its LED draw as it rises, and a hea
     drivers.setup();
 
     mm::platform::recordBootDraw(0);
+    std::memset(layer.buffer().data(), 0, layer.buffer().bytes());
     drivers.tick20ms();
     drivers.tick1s();
-    CHECK(mm::platform::testRecordedBootDraw() == 0);   // a healthy boot writes nothing
+    CHECK(mm::platform::testRecordedBootDraw() == 0);   // dark LEDs cannot overload a supply, so their power loss is someone unplugging
 
-    mm::platform::setTestBootRecord({0, 1});
+    std::memset(layer.buffer().data(), 255, layer.buffer().bytes());
     drivers.tick20ms();
     drivers.tick1s();
     CHECK(mm::platform::testRecordedBootDraw() == 610);
@@ -1113,13 +1136,13 @@ TEST_CASE("a boot after a failed one records its LED draw as it rises, and a hea
     CHECK(mm::platform::testRecordedBootDraw() == 0);   // safe mode is dark, and keeps the failed boot's record
 
     mm::platform::setTestBootRecord({0, 1});
-    mm::platform::setTestNowMs(mm::platform::kBootStableMs);
+    mm::platform::setTestNowMs(mm::platform::kSupplyFailMs);
     std::memset(layer.buffer().data(), 0, layer.buffer().bytes());
     drivers.tick20ms();
     std::memset(layer.buffer().data(), 255, layer.buffer().bytes());
     drivers.tick20ms();
     drivers.tick1s();
-    CHECK(mm::platform::testRecordedBootDraw() == 0);   // a boot that counts as good stops recording
+    CHECK(mm::platform::testRecordedBootDraw() == 0);   // past the window a supply gives out in, recording stops
     drivers.removeChild(&preview);
     layouts.removeChild(&grid);
 }

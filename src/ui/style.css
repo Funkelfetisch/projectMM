@@ -152,7 +152,6 @@ a { color: var(--accent); }
 .safe-mode-banner .safe-mode-text { margin: 6px 0 10px; }
 .safe-mode-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .safe-mode-actions button { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--red); background: transparent; color: var(--fg); cursor: pointer; }
-.safe-mode-actions .safe-mode-limit { background: var(--red); color: #fff; }
 /* Armed reboot: first click of the press-twice-to-reboot confirm. */
 #reboot-btn.armed {
     background: var(--red);

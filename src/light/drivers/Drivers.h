@@ -2,6 +2,7 @@
 
 #include "core/util/format.h"   // formatTo: nonblocking formatting into a fixed buffer
 #include "core/util/PinList.h"        // parsePinList: the relay list, same parser the LED drivers use
+#include "core/util/SafeModeDiagnosis.h"  // kSafeModeMinLimitMa: the lit draw a boot records from
 #include "light/drivers/DriverBase.h"  // DriverBase: the Drivers container casts its children to it
 #include "core/module/MoonModule.h"
 #include "core/module/Scheduler.h"   // topOfType: the Effects it finds when nothing injected a source
@@ -259,6 +260,7 @@ public:
     const Buffer* source_ = nullptr;            ///< the frame the drivers read, which the rise waits to see lit
     uint8_t     currentCap_ = 255;              ///< the highest level `maxCurrent` allows for the frame on show
     uint32_t    currentMa_ = 0;                 ///< the estimated draw of the frame on show
+    uint32_t    litMa_ = 0;                     ///< the part of it above the LEDs' dark draw
     uint16_t    recordedDrawMa_ = 0;            ///< the draw this boot last recorded for a supply that may give out
     char        currentText_[24] = "";          ///< the `current` readout
     uint32_t    softStartAt_ = 0;               ///< when they started rising
@@ -471,8 +473,8 @@ public:
                                               static_cast<unsigned>(renderWaitPeakUs_));
         else                    mm::formatTo(renderWaitStr_, sizeof(renderWaitStr_), "—");
         renderWaitPeakUs_ = 0;   // start a fresh window
-        // A boot after a failed one keeps its rising draw in 10 % steps, so a supply that gives out leaves where it did.
-        if (recordsBootDraw() && currentMa_ > recordedDrawMa_ + recordedDrawMa_ / 10u + 10u) {
+        // A young boot keeps its rising draw in 10 % steps once its LEDs draw real current, so a supply that gives out leaves where it did.
+        if (recordsBootDraw() && litMa_ >= kSafeModeMinLimitMa && currentMa_ > recordedDrawMa_ + recordedDrawMa_ / 10u + 10u) {
             recordedDrawMa_ = static_cast<uint16_t>(currentMa_ < 65535 ? currentMa_ : 65535);
             platform::recordBootDraw(recordedDrawMa_);
         }
@@ -540,15 +542,16 @@ public:
             for (uint8_t c = 0; c < colors; c++) sum += table[d[at + c]];
         const uint32_t dark = lights * kDarkMilliamps, lit = sum * channelCurrent / 255;
         currentMa_ = dark + lit;
+        litMa_ = lit;
         if (!maxCurrent) { currentCap_ = 255; return; }
         const uint32_t budget = maxCurrent > dark ? maxCurrent - dark : 0;
         const uint8_t local = reference->localBrightness();
         const uint8_t cap = currentCap(lit, budget, reference->effectiveBrightness(), local ? local : 1, reference->correction());
         if (cap < currentCap_ || cap >= currentCap_ + kCurrentCapStep || cap == 255) currentCap_ = cap;
     }
-    /// Whether this boot records its draw: one that follows a failed boot, lit, and not yet counted good.
+    /// Whether this boot records its draw: outside safe mode, inside the window a supply gives out in, so its power loss tells one that did.
     static bool recordsBootDraw() MM_NONBLOCKING {
-        return MoonModule::failedBoots() > 0 && !MoonModule::safeMode() && platform::millis() < platform::kBootStableMs;
+        return platform::millis() < platform::kSupplyFailMs && !MoonModule::safeMode();
     }
     /// How far the cap must be able to rise before it does.
     static constexpr uint8_t kCurrentCapStep = 4;
@@ -606,6 +609,12 @@ public:
         // The saved choice starts as picking it does, a script palette compiled, since at boot nothing reacts to the value.
         onControlChanged("palette");
         dark_ = MoonModule::safeMode();
+        // A supply that gave out under the LEDs keeps them on below that draw, saved, so the next boot does not overload it again.
+        if (const uint16_t limit = MoonModule::powerLimit(); limit && (!maxCurrent || maxCurrent > limit)) {
+            maxCurrent = limit;
+            markDirty();
+            if (Scheduler* scheduler = Scheduler::instance()) scheduler->noteDirty();
+        }
         // Every lit device boot, and never a host process or a test, which start at the set level.
         softStarting_ = platform::bootRecord().booted && !dark_;
         softStartBegun_ = false;

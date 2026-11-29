@@ -77,6 +77,7 @@
 #include "esp_timer.h"
 #include "esp_sntp.h"   // the wall clock utcNow reads
 #include <sys/time.h>
+#include "platform/BootCount.h"
 #include "nvs.h"         // bootRecord: the count that survives a power cut
 #include "esp_heap_caps.h"
 #include "esp_memory_utils.h"   // esp_ptr_external_ram: the ptrIsPsram residency probe
@@ -466,8 +467,8 @@ namespace {
 constexpr const char* kBootNamespace = "mm";
 constexpr const char* kPowerOnsKey = "powerOns";
 constexpr const char* kRestartsKey = "restarts";
-constexpr const char* kYoungKey = "young";                // set at every boot and cleared once it has stayed up
-constexpr const char* kDrawKey = "drawMa";                // the LED draw a boot after a failed one has reached
+constexpr const char* kYoungKey = "young";                // set at every boot and cleared past the window a supply gives out in
+constexpr const char* kDrawKey = "drawMa";                // the LED draw a young boot has reached
 constexpr uint64_t kQuickPowerOnUs = 5 * 1000 * 1000;     // on this long, and the switch-ons start again from one
 constexpr uint64_t kStableUs = uint64_t{kBootStableMs} * 1000;
 
@@ -486,9 +487,9 @@ void storeCount(const char* key, uint8_t n) {
     nvs_close(h);
 }
 
-// The restarts nobody asked for: a panic, a watchdog or a brownout.
+// The restarts the firmware caused: a panic or a watchdog.
 bool abnormal(esp_reset_reason_t reason) {
-    constexpr esp_reset_reason_t kAbnormal[] = {ESP_RST_PANIC, ESP_RST_INT_WDT, ESP_RST_TASK_WDT, ESP_RST_WDT, ESP_RST_BROWNOUT};
+    constexpr esp_reset_reason_t kAbnormal[] = {ESP_RST_PANIC, ESP_RST_INT_WDT, ESP_RST_TASK_WDT, ESP_RST_WDT};
     for (const esp_reset_reason_t a : kAbnormal)
         if (reason == a) return true;
     return false;
@@ -516,7 +517,6 @@ const BootRecord& bootRecord() {
     if (counted) return record;
     counted = true;
     record.booted = true;
-    const auto bump = [](uint8_t n) { return static_cast<uint8_t>(n < 250 ? n + 1 : n); };
     const uint8_t powerOns = loadCount(kPowerOnsKey);
     const uint8_t restarts = loadCount(kRestartsKey);
     const uint8_t young = loadCount(kYoungKey);
@@ -524,19 +524,16 @@ const BootRecord& bootRecord() {
     nvs_handle_t h;
     if (nvs_open(kBootNamespace, NVS_READONLY, &h) == ESP_OK) { nvs_get_u16(h, kDrawKey, &draw); nvs_close(h); }
     const esp_reset_reason_t reason = esp_reset_reason();
-    const bool powerOn = reason == ESP_RST_POWERON;
-    // A collapsing supply cuts the chip off, so its restart reads as a power-on: one that ends a boot younger than a minute failed, as a crash does.
-    const bool failed = abnormal(reason) || (powerOn && young);
-    // A brownout between two switch-ons neither counts nor clears them, so a device that browns out still takes the gesture; a restart someone asked for starts both again.
-    if (powerOn || failed) {
-        record.quickPowerOns = powerOn ? bump(powerOns) : powerOns;
-        record.abnormalRestarts = failed ? bump(restarts) : restarts;
-    }
-    record.failedDrawMa = failed ? draw : 0;
+    const BootEnd end = reason == ESP_RST_POWERON ? BootEnd::PowerOn : reason == ESP_RST_BROWNOUT ? BootEnd::Brownout
+                      : abnormal(reason) ? BootEnd::Abnormal : BootEnd::Requested;
+    const BootCount count = countBoot(end, {powerOns, restarts, young != 0, draw});
+    record.quickPowerOns = count.quickPowerOns;
+    record.abnormalRestarts = count.abnormalRestarts;
+    record.failedDrawMa = count.failedDrawMa;
     if (draw) recordBootDraw(0);   // each boot records its own
     persist(kPowerOnsKey, record.quickPowerOns, powerOns, kQuickPowerOnUs);
     persist(kRestartsKey, record.abnormalRestarts, restarts, kStableUs);
-    persist(kYoungKey, 1, young, kStableUs);
+    persist(kYoungKey, 1, young, uint64_t{kSupplyFailMs} * 1000);
     return record;
 }
 

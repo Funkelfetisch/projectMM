@@ -15,25 +15,18 @@ const context = vm.createContext({});
 vm.runInContext(['safeModeNotice', 'rebootHidden'].map(functionSource).join('\n'), context);
 const { safeModeNotice, rebootHidden } = context;
 
-const status = 'Safe mode: the power gave out 3 times in a row at about 1450 mA of LEDs. Connect a stronger supply, or limit the current to 1150 mA, then restart';
-const system = (cause, limit) => ({ status, controls: [{ name: 'uptime', value: '0:00:12' },
-    ...(cause ? [{ name: 'safeModeCause', value: cause }, { name: 'suggestedMaxCurrent', value: limit }] : [])] });
+const status = 'Safe mode: the power gave out 2 times in a row before the LEDs drew much. Connect a stronger supply or check the cable, then restart or replug';
+const system = (cause) => ({ status, controls: [{ name: 'uptime', value: '0:00:12' },
+    ...(cause ? [{ name: 'safeModeCause', value: cause }] : [])] });
 
-test('a supply that gave out is explained, with the device status and the suggested current limit', () => {
-    const notice = safeModeNotice(system('power', 1150));
+test('a supply that gave out before the LEDs drew much is explained with the device status', () => {
+    const notice = safeModeNotice(system('power'));
     assert.equal(notice.title, 'The power supply gave out');
     assert.equal(notice.text, status);
-    assert.equal(notice.limit, 1150);
 });
 
-test('a crash loop is explained without a current limit, which would not help', () => {
-    const notice = safeModeNotice(system('crash', 0));
-    assert.equal(notice.title, 'The device kept crashing');
-    assert.equal(notice.limit, 0);
-});
-
-test('a power failure before the LEDs drew much offers no limit either', () => {
-    assert.equal(safeModeNotice(system('power', 0)).limit, 0);
+test('a crash loop is explained as one', () => {
+    assert.equal(safeModeNotice(system('crash')).title, 'The device kept crashing');
 });
 
 test('a device running normally shows no warning', () => {

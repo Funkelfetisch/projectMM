@@ -4648,7 +4648,7 @@
    "guide": [
     {
      "title": "Safe mode",
-     "text": "Two failed boots in a row start the next boot with the LEDs off, no scripts and at most 1,024 lights. A failed boot is a crash, a brownout, or a power loss within a minute of starting.\n\nAfter a power loss the status suggests a `maxCurrent`. Connect a stronger supply or set that limit, then restart."
+     "text": "Two supply failures under the lit LEDs within 20 seconds of starting set a saved `maxCurrent` below that draw, so the LEDs stay on.\n\nTwo crashes in a row start the next boot with the LEDs off, no scripts and at most 1,024 lights. A restart or replug ends it."
     }
    ],
    "image": "https://moonmodules.org/MoonLight/assets/core/SystemModule.png",
@@ -4723,9 +4723,6 @@
     },
     "safeModeCause": {
      "line": "the supply gave out, rather than the firmware crashing"
-    },
-    "suggestedMaxCurrent": {
-     "line": "a `maxCurrent` under that draw, 0 when no LED limit helps"
     },
     "restart": {
      "line": "Restart and run normally."

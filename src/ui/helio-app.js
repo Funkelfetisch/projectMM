@@ -7644,12 +7644,9 @@ function safeModeNotice(sys) {
     const controls = sys?.controls || [];
     const cause = controls.find(c => c.name === "safeModeCause")?.value;
     if (!cause) return null;
-    const limit = Number(controls.find(c => c.name === "suggestedMaxCurrent")?.value) || 0;
-    const power = cause === "power";
     return {
-        title: power ? "The power supply gave out" : "The device kept crashing",
+        title: cause === "power" ? "The power supply gave out" : "The device kept crashing",
         text: typeof sys.status === "string" ? sys.status : "",
-        limit: power ? limit : 0,
     };
 }
 
@@ -7658,7 +7655,7 @@ function rebootHidden(helio, chip, safeMode) {
     return chip === "desktop" || (helio && !safeMode);
 }
 
-/// The safe-mode warning under the top bar: why the lights are dark, and the restart, with the suggested current limit when the supply gave out.
+/// The safe-mode warning under the top bar: why the lights are dark, and the restart.
 function renderSafeModeBanner(notice) {
     const banner = document.getElementById("safe-mode-banner");
     if (!banner) return;
@@ -7666,12 +7663,6 @@ function renderSafeModeBanner(notice) {
     if (!notice) return;
     banner.querySelector(".safe-mode-title").textContent = notice.title;
     banner.querySelector(".safe-mode-text").textContent = notice.text;
-    const limitBtn = banner.querySelector(".safe-mode-limit");
-    limitBtn.hidden = !notice.limit;
-    limitBtn.textContent = `Limit to ${notice.limit} mA and restart`;
-    limitBtn.onclick = async () => {
-        if (await sendControl("Drivers", "maxCurrent", notice.limit)) rebootDevice();
-    };
     banner.querySelector(".safe-mode-restart").onclick = rebootDevice;
 }
 

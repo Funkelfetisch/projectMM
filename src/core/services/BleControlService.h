@@ -716,8 +716,8 @@ private:
         // Present only in safe mode, so a phone can explain it and offer the limit and the restart.
         if (MoonModule::safeMode()) {
             const auto d = diagnoseSafeMode(platform::resetReason(), platform::bootRecord().failedDrawMa);
-            sink.appendf(",\"safeMode\":{\"cause\":\"%s\",\"failedBoots\":%u,\"drawMa\":%u,\"suggestedMaxCurrent\":%u}", d.power ? "power" : "crash",
-                         static_cast<unsigned>(MoonModule::failedBoots()), static_cast<unsigned>(d.drawMa), static_cast<unsigned>(d.suggestedMaxCurrent));
+            sink.appendf(",\"safeMode\":{\"cause\":\"%s\",\"failedBoots\":%u,\"drawMa\":%u}", d.power ? "power" : "crash",
+                         static_cast<unsigned>(MoonModule::failedBoots()), static_cast<unsigned>(d.drawMa));
         }
         sink.append(",\"queued\":"); sink.append(scheduled() ? "true" : "false");
         sink.append(",\"group\":"); sink.writeJsonString(group);
