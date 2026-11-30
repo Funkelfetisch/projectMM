@@ -239,9 +239,10 @@ public:
     static constexpr uint8_t kSafeModeRestarts = 2;
     /// The failed boots before this one, in a row: crashes, and supplies that gave out under the lit LEDs.
     static uint8_t failedBoots() { return platform::bootRecord().abnormalRestarts; }
-    /// The `maxCurrent` this boot runs at after supplies that gave out under the LEDs in a row, below the draw they gave out at; 0 otherwise.
+    /// The `maxCurrent` this boot runs at after a brownout under the LEDs, or supplies that gave out under them in a row, below the draw they gave out at; 0 otherwise.
     static uint16_t powerLimit() {
-        return failedBoots() >= kSafeModeRestarts ? supplyLimit(platform::bootRecord().failedDrawMa) : 0;
+        const platform::BootRecord& record = platform::bootRecord();
+        return record.sagged || failedBoots() >= kSafeModeRestarts ? supplyLimit(record.failedDrawMa) : 0;
     }
     /// Whether this boot runs in safe mode, after failed boots in a row that a current limit does not cure, so a setting at fault can be fixed from the UI.
     static bool safeMode() { return failedBoots() >= kSafeModeRestarts && !powerLimit(); }

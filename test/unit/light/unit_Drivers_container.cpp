@@ -1094,8 +1094,8 @@ TEST_CASE("after two supply failures the drivers lower maxCurrent below the fail
 }
 
 // A supply that gives out cuts the chip off before it can log anything, so a young boot keeps its rising draw, and the next boot reads where the power went and whether its LEDs drew at all.
-TEST_CASE("a young boot records its LED draw as it rises, and a near-dark one records nothing") {
-    struct Record { ~Record() { mm::platform::setTestBootRecord({}); mm::platform::recordBootDraw(0); mm::platform::setTestNowMs(0); } } guard;
+TEST_CASE("a young boot records its LED draw as it rises, every frame notes the draw on show, and a near-dark one records nothing") {
+    struct Record { ~Record() { mm::platform::setTestBootRecord({}); mm::platform::recordBootDraw(0); mm::platform::noteLedDraw(0); mm::platform::setTestNowMs(0); } } guard;
     mm::platform::setTestNowMs(1000);
     mm::Layouts layouts;
     mm::GridLayout grid;
@@ -1120,12 +1120,14 @@ TEST_CASE("a young boot records its LED draw as it rises, and a near-dark one re
     drivers.tick20ms();
     drivers.tick1s();
     CHECK(mm::platform::testRecordedBootDraw() == 0);   // dark LEDs cannot overload a supply, so their power loss is someone unplugging
+    CHECK(mm::platform::testNotedLedDraw() == 0);
 
     std::memset(layer.buffer().data(), 255, layer.buffer().bytes());
     drivers.tick20ms();
     drivers.tick1s();
     CHECK(mm::platform::testRecordedBootDraw() == 610);
     CHECK(drivers.effectiveBrightness() == 255);   // recording does not limit
+    CHECK(mm::platform::testNotedLedDraw() == 610);
 
     mm::platform::recordBootDraw(0);
     drivers.tick1s();
@@ -1143,6 +1145,7 @@ TEST_CASE("a young boot records its LED draw as it rises, and a near-dark one re
     drivers.tick20ms();
     drivers.tick1s();
     CHECK(mm::platform::testRecordedBootDraw() == 0);   // past the window a supply gives out in, recording stops
+    CHECK(mm::platform::testNotedLedDraw() == 610);       // while a brownout still reads the draw on show
     drivers.removeChild(&preview);
     layouts.removeChild(&grid);
 }

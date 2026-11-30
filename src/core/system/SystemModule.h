@@ -82,8 +82,8 @@ public:
         applyLogLevel();
 
         if (const uint16_t limit = powerLimit()) {
-            mm::formatTo(statusBuf_, sizeof(statusBuf_), "The power gave out %u times in a row at about %u mA of LEDs, so maxCurrent is now %u mA. With a stronger supply, raise it on the Drivers card",
-                         static_cast<unsigned>(failedBoots()), static_cast<unsigned>(platform::bootRecord().failedDrawMa), static_cast<unsigned>(limit));
+            mm::formatTo(statusBuf_, sizeof(statusBuf_), "The power gave out at about %u mA of LEDs, so maxCurrent is now %u mA. With a stronger supply, raise it on the Drivers card",
+                         static_cast<unsigned>(platform::bootRecord().failedDrawMa), static_cast<unsigned>(limit));
             setStatus(statusBuf_, Severity::Warning);
         } else if (safeMode()) {
             diagnosis_ = diagnoseSafeMode(platform::resetReason(), platform::bootRecord().failedDrawMa);

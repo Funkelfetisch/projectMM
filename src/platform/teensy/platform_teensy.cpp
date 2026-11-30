@@ -454,6 +454,7 @@ const BootRecord& bootRecord() {
 }
 
 void recordBootDraw(uint16_t) {}   // a power loss clears SNVS, so a supply that gives out leaves no record
+void noteLedDraw(uint16_t) {}      // the Teensy reports no brownout to read it back
 
 void setLogLevel(LogLevel) {}   // stdout goes straight to USB serial
 

@@ -79,6 +79,7 @@
 #include <sys/time.h>
 #include "platform/BootCount.h"
 #include "nvs.h"         // bootRecord: the count that survives a power cut
+#include "esp_attr.h"    // RTC_NOINIT_ATTR: the LED draw a brownout restart reads
 #include "esp_heap_caps.h"
 #include "esp_memory_utils.h"   // esp_ptr_external_ram: the ptrIsPsram residency probe
 #include "esp_cache.h"        // esp_cache_msync: I-cache sync after writing MoonLive code to IRAM
@@ -472,6 +473,11 @@ constexpr const char* kDrawKey = "drawMa";                // the LED draw a youn
 constexpr uint64_t kQuickPowerOnUs = 5 * 1000 * 1000;     // on this long, and the switch-ons start again from one
 constexpr uint64_t kStableUs = uint64_t{kBootStableMs} * 1000;
 
+// The LED draw on show, in RTC memory: the brownout detector restarts the chip in software, which keeps it, and a power-on clears it. The check catches a note the brownout cut in half.
+struct LedDrawNote { uint32_t magic; uint16_t milliamps; uint16_t check; };
+constexpr uint32_t kLedDrawMagic = 0x4C454444;   // "LEDD"
+RTC_NOINIT_ATTR LedDrawNote ledDrawNote;
+
 uint8_t loadCount(const char* key) {
     nvs_handle_t h;
     uint8_t n = 0;
@@ -526,10 +532,14 @@ const BootRecord& bootRecord() {
     const esp_reset_reason_t reason = esp_reset_reason();
     const BootEnd end = reason == ESP_RST_POWERON ? BootEnd::PowerOn : reason == ESP_RST_BROWNOUT ? BootEnd::Brownout
                       : abnormal(reason) ? BootEnd::Abnormal : BootEnd::Requested;
-    const BootCount count = countBoot(end, {powerOns, restarts, young != 0, draw});
+    const bool noted = ledDrawNote.magic == kLedDrawMagic && ledDrawNote.check == static_cast<uint16_t>(~ledDrawNote.milliamps);
+    const uint16_t endDraw = end == BootEnd::Brownout && noted ? ledDrawNote.milliamps : 0;
+    ledDrawNote.magic = 0;   // each boot notes its own
+    const BootCount count = countBoot(end, {powerOns, restarts, young != 0, draw, endDraw});
     record.quickPowerOns = count.quickPowerOns;
     record.abnormalRestarts = count.abnormalRestarts;
     record.failedDrawMa = count.failedDrawMa;
+    record.sagged = count.sagged;
     if (draw) recordBootDraw(0);   // each boot records its own
     persist(kPowerOnsKey, record.quickPowerOns, powerOns, kQuickPowerOnUs);
     persist(kRestartsKey, record.abnormalRestarts, restarts, kStableUs);
@@ -543,6 +553,12 @@ void recordBootDraw(uint16_t milliamps) {
     nvs_set_u16(h, kDrawKey, milliamps);
     nvs_commit(h);
     nvs_close(h);
+}
+
+void noteLedDraw(uint16_t milliamps) {
+    ledDrawNote.milliamps = milliamps;
+    ledDrawNote.check = static_cast<uint16_t>(~milliamps);
+    ledDrawNote.magic = kLedDrawMagic;
 }
 
 const char* resetReason() {

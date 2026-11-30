@@ -273,6 +273,19 @@ TEST_CASE("two supply failures in a row keep the LEDs on under a saved current l
     CHECK(mm::MoonModule::powerLimit() == 0);
 }
 
+// A brownout is the chip's own word that the supply sagged, so the LEDs it browned out under need no second try.
+TEST_CASE("one brownout under the LEDs limits the current at once, whenever it comes") {
+    struct Record { ~Record() { mm::platform::setTestBootRecord({}); } } guard;
+    mm::platform::setTestBootRecord({0, 1, false, 2000, true});
+    CHECK(mm::MoonModule::powerLimit() == 1600);
+    CHECK_FALSE(mm::MoonModule::safeMode());
+    mm::SystemModule sys;
+    sys.defineControls();
+    sys.setup();
+    REQUIRE(sys.status() != nullptr);
+    CHECK(std::string(sys.status()).find("at about 2000 mA of LEDs, so maxCurrent is now 1600 mA") != std::string::npos);
+}
+
 // A board tooling never named reports an empty deviceModel, and a state document read from it must apply back.
 TEST_CASE("SystemModule accepts back the unset deviceModel a fresh board reports") {
     CHECK(mm::SystemModule::validateDeviceModel(""));
@@ -317,8 +330,8 @@ TEST_CASE("failed boots count crashes and supplies that gave out, and one replug
     using mm::platform::BootEnd;
     struct Device {
         mm::platform::BootCount count;
-        uint8_t boot(BootEnd end, bool young, uint16_t drawMa, bool gesture = false) {
-            count = mm::platform::countBoot(end, {gesture ? count.quickPowerOns : uint8_t(0), count.abnormalRestarts, young, drawMa});
+        uint8_t boot(BootEnd end, bool young, uint16_t drawMa, bool gesture = false, uint16_t endDrawMa = 0) {
+            count = mm::platform::countBoot(end, {gesture ? count.quickPowerOns : uint8_t(0), count.abnormalRestarts, young, drawMa, endDrawMa});
             return count.abnormalRestarts;
         }
         bool safe() const { return count.abnormalRestarts >= mm::MoonModule::kSafeModeRestarts; }
@@ -359,6 +372,16 @@ TEST_CASE("failed boots count crashes and supplies that gave out, and one replug
         CHECK(d.boot(BootEnd::Brownout, true, 900) == 1);
         CHECK(d.boot(BootEnd::Brownout, true, 900, true) == 2);   // a brownout inside the gesture window is no switch-on
         CHECK(d.safe());
+    }
+    SUBCASE("a brownout under the LEDs on show fails the boot at any age, from the draw on show") {
+        Device d;
+        CHECK(d.boot(BootEnd::Brownout, false, 900, false, 2400) == 1);   // an hour in, at full white
+        CHECK(d.count.sagged);
+        CHECK(d.count.failedDrawMa == 2400);   // the draw on show, not the young boot's
+        CHECK(d.boot(BootEnd::Brownout, false, 0, false, 0) == 0);   // near dark: not the LEDs
+        CHECK_FALSE(d.count.sagged);
+        CHECK(d.boot(BootEnd::PowerOn, false, 0, false, 2400) == 0);   // a power-on is no brownout, whatever was noted
+        CHECK_FALSE(d.count.sagged);
     }
     SUBCASE("crashes count whatever the LEDs drew, and a requested restart clears them") {
         Device d;

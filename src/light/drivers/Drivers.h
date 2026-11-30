@@ -523,16 +523,15 @@ public:
         return static_cast<uint8_t>(low);
     }
 
-    /// Estimate the draw of the frame on show through the first LED driver's table, and cap the level at what `maxCurrent` allows: down at once, up in steps past a small margin, so a steady frame does not rebake every tick.
+    /// Estimate the frame's draw through the first LED driver's table, note it for a brownout restart, and cap the level at what `maxCurrent` allows: down at once, up in steps past a margin, so a steady frame does not rebake.
     void limitCurrent() MM_NONBLOCKING {
-        if (!maxCurrent && !recordsBootDraw()) { currentCap_ = 255; return; }
         DriverBase* reference = nullptr;
         for (uint8_t i = 0; i < childCount() && !reference; i++) {
             if (child(i)->role() != ModuleRole::Driver || !child(i)->enabled()) continue;
             auto* driver = static_cast<DriverBase*>(child(i));
             if (!driver->dimsByTime()) reference = driver;
         }
-        if (!reference || !source_ || !source_->data() || !source_->channelsPerLight()) return;
+        if (!reference || !source_ || !source_->data() || !source_->channelsPerLight()) { platform::noteLedDraw(0); return; }
         const uint8_t* d = source_->data();
         const uint8_t cpl = source_->channelsPerLight();
         const uint8_t colors = cpl < FixtureChannels::kMotionBase ? cpl : FixtureChannels::kMotionBase;
@@ -543,6 +542,7 @@ public:
         const uint32_t dark = lights * kDarkMilliamps, lit = sum * channelCurrent / 255;
         currentMa_ = dark + lit;
         litMa_ = lit;
+        platform::noteLedDraw(lit >= kSafeModeMinLimitMa ? static_cast<uint16_t>(currentMa_ < 65535 ? currentMa_ : 65535) : 0);
         if (!maxCurrent) { currentCap_ = 255; return; }
         const uint32_t budget = maxCurrent > dark ? maxCurrent - dark : 0;
         const uint8_t local = reference->localBrightness();

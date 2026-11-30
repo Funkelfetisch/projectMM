@@ -306,16 +306,21 @@ struct BootRecord {
     uint8_t abnormalRestarts = 0;   ///< failed boots in a row: panics, watchdogs, and supplies that gave out under the LEDs
     bool booted = false;            ///< this run is a device boot, which a host process never is
     uint16_t failedDrawMa = 0;      ///< the estimated LED draw, in mA, a supply gave out at in the previous boot; 0 when it failed otherwise or drew little
+    bool sagged = false;            ///< the previous boot browned out under the LEDs on show, so one failure is enough to limit them
 };
 /// How the last boots went, counted once on the first call. The count lives in flash and clears once the device stays up, or on a restart, an update or a deep sleep.
 const BootRecord& bootRecord();
 /// Keep the LED draw this boot has reached, so the boot after a failed one reads where the supply gave out.
 void recordBootDraw(uint16_t milliamps);
+/// Keep the LED draw on show, 0 when near dark, in memory a brownout restart still reads, so the boot after it limits below where the supply sagged. A RAM write, cheap enough for every frame.
+void noteLedDraw(uint16_t milliamps);
 #ifndef ESP_PLATFORM   // a host-test seam, which no ESP32 code calls
 /// What bootRecord answers on the host, which has no boot to count.
 void setTestBootRecord(const BootRecord& r);
 /// The draw recordBootDraw last kept on the host.
 uint16_t testRecordedBootDraw();
+/// The draw noteLedDraw last kept on the host.
+uint16_t testNotedLedDraw();
 #endif
 
 /// Serial log verbosity, low to high, ordered as syslog and ESP-IDF order it.
