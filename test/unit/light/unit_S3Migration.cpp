@@ -313,6 +313,13 @@ TEST_CASE("S3 migration installs only its own product's release, signed, recent 
     CHECK_FALSE(migration::payloadAcceptable(claims, kGarmentTarget, 2, kTestKey, 4096, digest));
 }
 
+TEST_CASE("S3 migration goes on when the battery cannot be read, as on an early S3 without ADC calibration") {
+    CHECK(migration::batteryVerdictFromAdc(std::nullopt) == migration::BatteryVerdict::Unknown);
+    CHECK(migration::batteryVerdictFromAdc(0u) == migration::BatteryVerdict::Unknown);
+    CHECK(migration::batteryVerdictFromAdc(1950u) == migration::BatteryVerdict::Allows);
+    CHECK(migration::batteryVerdictFromAdc(1500u) == migration::BatteryVerdict::Low);
+}
+
 TEST_CASE("S3 migration reads the battery as WLED does and starts only on enough charge, leaving an implausible reading undecided") {
     // WLED's battery usermod: ADC volts times 1.66, plus 0.96 V.
     CHECK(migration::batteryMillivolts(1950) == 4197);

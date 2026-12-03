@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -76,6 +77,11 @@ inline constexpr uint32_t kMinimumBatteryMv = 3600;
 inline BatteryVerdict batteryVerdict(uint32_t batteryMv) {
     if (batteryMv < 3000 || batteryMv > 4500) return BatteryVerdict::Unknown;
     return batteryMv < kMinimumBatteryMv ? BatteryVerdict::Low : BatteryVerdict::Allows;
+}
+
+/// The verdict on the averaged ADC reading, or on none: a reading the board cannot take (an early S3 without the ADC calibration eFuses) is Unknown, like an implausible one.
+inline BatteryVerdict batteryVerdictFromAdc(std::optional<uint32_t> adcMillivolts) {
+    return adcMillivolts ? batteryVerdict(batteryMillivolts(*adcMillivolts)) : BatteryVerdict::Unknown;
 }
 
 /// The station SSID WLED writes until one is configured; WLED reads it as no network (WLED_WIFI_CONFIGURED), and a migrator joining it would scan forever and take its access point off channel.

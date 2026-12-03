@@ -42,6 +42,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <string_view>
 
 extern const uint8_t table_start[] asm("_binary_partition_table_bin_start");
@@ -155,12 +156,12 @@ bool holdPower() {
     return true;
 }
 
-bool powerReady() {
-    if (!batteryController) return true; // GPIO10 identifies the externally powered controller.
+// The averaged ADC millivolts on the battery divider, or none when the ADC or its calibration is unavailable.
+std::optional<uint32_t> readBatteryAdc() {
     adc_oneshot_unit_handle_t adc = nullptr;
     adc_oneshot_unit_init_cfg_t init{};
     init.unit_id = ADC_UNIT_2; // S3 GPIO15 = ADC2 channel 4, as the WLED board configuration specifies.
-    if (adc_oneshot_new_unit(&init, &adc) != ESP_OK) return false;
+    if (adc_oneshot_new_unit(&init, &adc) != ESP_OK) return std::nullopt;
     adc_oneshot_chan_cfg_t channel{};
     channel.atten = ADC_ATTEN_DB_12;
     channel.bitwidth = ADC_BITWIDTH_DEFAULT;
@@ -176,16 +177,22 @@ bool powerReady() {
     for (int sample = 0; ok && sample < 16; ++sample) {
         int raw = 0, mv = 0;
         ok = adc_oneshot_read(adc, ADC_CHANNEL_4, &raw) == ESP_OK &&
-             adc_cali_raw_to_voltage(calibration, raw, &mv) == ESP_OK && mv > 0;
+             adc_cali_raw_to_voltage(calibration, raw, &mv) == ESP_OK && mv >= 0;
         if (ok) totalMv += static_cast<uint32_t>(mv);
     }
     if (calibration) adc_cali_delete_scheme_curve_fitting(calibration);
     adc_oneshot_del_unit(adc);
-    if (!ok) return false;
-    const uint32_t batteryMv = batteryMillivolts(totalMv / 16);
-    measuredBatteryMv = batteryMv;
-    const BatteryVerdict verdict = batteryVerdict(batteryMv);
-    if (verdict == BatteryVerdict::Unknown) ESP_LOGW(kTag, "battery reads %u mV, outside a LiPo's range; going on", static_cast<unsigned>(batteryMv));
+    if (!ok) return std::nullopt;
+    return totalMv / 16;
+}
+
+bool powerReady() {
+    if (!batteryController) return true; // GPIO10 identifies the externally powered controller.
+    const std::optional<uint32_t> adcMv = readBatteryAdc();
+    measuredBatteryMv = adcMv ? batteryMillivolts(*adcMv) : 0;
+    const BatteryVerdict verdict = batteryVerdictFromAdc(adcMv);
+    if (!adcMv) ESP_LOGW(kTag, "the battery does not read on this chip; going on");
+    else if (verdict == BatteryVerdict::Unknown) ESP_LOGW(kTag, "battery reads %u mV, outside a LiPo's range; going on", static_cast<unsigned>(measuredBatteryMv));
     return verdict != BatteryVerdict::Low;
 }
 
